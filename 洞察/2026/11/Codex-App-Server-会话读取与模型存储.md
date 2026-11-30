@@ -79,7 +79,42 @@
 
 `thread.model` 是可空的模型标识字符串，例如 `gpt-6.2-sol`，provider 单独保存在 `thread.modelProvider`。线程已加载时，`thread/read` 使用内存里的当前线程配置。线程未加载时，它读取最近持久化的值，缺失时返回 `null`。`model/list` 的目录条目同时有 `id` 和 `model` 两个字段，会话保存的是模型标识 `model`。公开的 `Turn` 对象暴露轮次 ID、状态、时间和 items，`thread.model` 的语义是线程配置。[字段定义](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs#L245-L253) · [已加载线程读取](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/request_processors/thread_processor.rs#L3390-L3429) · [未加载线程字段映射](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/request_processors/thread_processor.rs#L6951-L6959) · [模型目录字段映射](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/models.rs#L15-L20)
 
-本地存储将会话事件写进 `$CODEX_HOME/sessions/YYYY/MM/DD/` 下的 JSONL（通常位于 `~/.codex/sessions/`）。状态层从 `TurnContext.model` 和 `ThreadSettingsApplied.thread_settings.model` 提取模型值，更新 SQLite 的 `threads.model`。同一行分别保存 `model_provider` 和 `reasoning_effort`，按线程 `id` 更新。[会话日志路径](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/rollout/src/recorder.rs#L1668-L1689) · [元数据提取](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/extract.rs#L135-L184) · [SQLite 写入](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/runtime/threads.rs#L950-L1019)
+### 本地写入以线程为单位
+
+本地持久化使用同一个 `thread.id` 定位两份数据。**JSONL 保存这条线程已持久化的事件，SQLite 的 `threads` 表每条线程一行，保存可直接查询的最新元数据。** 行内的 `rollout_path` 指向这条线程当前使用的 JSONL。普通新线程的路径在 `$CODEX_HOME/sessions/YYYY/MM/DD/` 下，文件名带有线程 ID。对分页线程执行 `thread/revert` 时，Codex 会切换到新的日志文件，原来的线程 ID 保持不变。[本地存储的职责](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/local/mod.rs#L143-L155) · [日志路径](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/rollout/src/recorder.rs#L1668-L1689) · [线程与日志文件的映射](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/local/thread_rollout_resolver.rs#L23-L34)
+
+一次写入大致经过以下步骤。
+
+1. **定位线程自己的日志。** 运行时用 `thread.id` 找到日志写入器，在对应的 JSONL 末尾追加事件。首次持久化时会写入 `SessionMeta`，其中包括线程标识、工作目录和 provider 等初始信息。[追加入口](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/live_thread.rs#L239-L281) · [本地日志写入器](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/local/live_writer.rs#L539-L567) · [会话头提取](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/extract.rs#L91-L132)
+2. **从新事件提取模型字段。** 写入一轮的 `TurnContext` 时，取其中的 `model` 和 `effort`。写入 `ThreadSettingsApplied` 时，取设置快照里的 `model`、`model_provider_id` 和 `reasoning_effort`。[事件转元数据](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/thread_metadata_sync.rs#L277-L307) · [线程设置快照提取](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/thread_metadata_sync.rs#L353-L365)
+3. **把最新值同步到 SQLite。** 元数据更新仍带着原来的 `thread.id`，所以换模型时会更新这条线程已有的行。比如，线程 A 的 `model` 从 `gpt-6.2-sol` 改成 `gpt-6.2-astra`，数据库更新的是 A 的同一行。换模前后的事件仍可从 A 的日志里追溯，同一项目下线程 B 的行照常保留自己的模型值。追加 JSONL 和更新 SQLite 是两次独立写入。Codex 支持从日志回填或修复状态索引。[按 ID 同步元数据](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/live_thread.rs#L364-L389) · [SQLite 写入](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/runtime/threads.rs#L950-L1019) · [从日志校对状态库](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/rollout/src/state_db.rs#L484-L544)
+
+新线程可以先在内存中存在，实际持久化时才创建日志。单独调用 `thread/settings/update` 时，设置被接受和日志写入是两个时点。对还没有落盘的线程，这条设置事件本身不会创建日志。[回复和事件的顺序](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/handlers.rs#L836-L871) · [事件写入条件](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/mod.rs#L3058-L3070)
+
+### SQLite 如何管理线程
+
+状态库通常是 `$CODEX_HOME/state_5.sqlite`，SQLite 目录可单独配置。Codex 打开数据库时执行迁移。最初的 `0001_threads.sql` 建立 `threads` 表，并定义 `id TEXT PRIMARY KEY`、日志路径、provider、工作目录、标题和时间等字段。`0020_threads_model_reasoning_effort.sql` 后续增加可空的 `model` 和 `reasoning_effort`。下面把两次迁移合起来，只列出本节涉及的主要列。[文件名](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/sqlite.rs#L50-L55) · [目录配置](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/config/mod.rs#L4567-L4585) · [初始建表](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0001_threads.sql#L1-L25) · [模型字段迁移](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0020_threads_model_reasoning_effort.sql#L1-L2)
+
+```sql
+CREATE TABLE threads (
+    id               TEXT PRIMARY KEY,
+    rollout_path     TEXT NOT NULL,
+    model_provider   TEXT NOT NULL,
+    model            TEXT,
+    reasoning_effort TEXT,
+    cwd              TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    archived         INTEGER NOT NULL DEFAULT 0
+);
+```
+
+- **按线程更新。** 写入使用 `INSERT ... ON CONFLICT(id) DO UPDATE`。遇到已存在的 `id`，就更新该行的 `model`、`model_provider` 和 `reasoning_effort` 等字段。`project_id` 后续作为可空外键加入，用于表示项目归属。主键仍是线程 `id`。[写入语句](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/runtime/threads.rs#L950-L1019) · [项目外键](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0049_projects.sql#L23-L30)
+- **按线程查详情，按索引列会话。** 未加载线程的摘要可以按 ID 从 `threads` 读取最近保存的模型。会话列表则可以使用归档状态、工作目录和时间组成的索引筛选、排序。[摘要读取](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/local/read_thread.rs#L103-L179) · [列表索引](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0027_threads_cwd_sort_indexes.sql#L1-L2)
+- **分页历史单独管理。** 分页历史还可以从 JSONL 建出独立的 `thread_history_1.sqlite`，用 `thread_turns` 和 `thread_items` 存取轮次和内容。线程的模型设置仍从状态库的 `threads` 行读取。[分页历史建表](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/thread_history_migrations/0001_thread_history.sql#L1-L38) · [从日志更新分页历史](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/thread-store/src/local/live_writer.rs#L569-L593)
+
+### 模型默认值与恢复
 
 | 作用域 | 模型值用在哪里 |
 | --- | --- |
