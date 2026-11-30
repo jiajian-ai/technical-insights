@@ -93,7 +93,7 @@
 
 新线程可以先在内存中存在，实际持久化时才创建日志。单独调用 `thread/settings/update` 时，设置被接受和日志写入是两个时点。对还没有落盘的线程，这条设置事件本身不会创建日志。[回复和事件的顺序](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/handlers.rs#L836-L871) · [事件写入条件](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/mod.rs#L3058-L3070)
 
-![Codex 线程的模型和推理强度切换时序图](assets/codex-thread-settings-sequence.png)
+![Codex 线程的模型和推理强度切换时序图](https://raw.githubusercontent.com/jiajian-ai/technical-insights/845e53e600305fff502e03a6a1034eb270f3c253/%E6%B4%9E%E5%AF%9F/2026/11/assets/codex-thread-settings-sequence.png)
 
 ### SQLite 如何管理线程
 
