@@ -73,7 +73,9 @@
 | `agentNickname`、`agentRole` | 子代理昵称和角色。 |
 | `historyMode`、`turns` | 历史存储模式和此次响应加载的轮次。 |
 
-`includeTurns: true` 可以展开历史轮次及其 items。分页线程的这种全量读取方式已弃用，可改用 `thread/turns/list` 和 `thread/items/list`。符合条件的本地持久线程还可以返回实验性字段 `result.readState`，表示已读状态。[官方读取与分页文档](https://learn.chatgpt.com/docs/app-server#read-a-stored-thread-without-resuming) · [请求与响应类型](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L1833-L1854) · [公开 `Thread` 类型](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/schema/typescript/v2/Thread.ts#L14-L104)
+对持久线程，`includeTurns: true` 可以展开历史轮次及其 items。临时线程会拒绝 `includeTurns: true`。分页线程的这种全量读取方式已弃用，可改用 `thread/turns/list` 和 `thread/items/list`。符合条件的本地持久线程还可以返回实验性字段 `result.readState`，表示已读状态。[官方读取与分页文档](https://learn.chatgpt.com/docs/app-server#read-a-stored-thread-without-resuming) · [临时线程的请求校验](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/request_processors/thread_processor.rs#L3390-L3404) · [请求与响应类型](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L1833-L1854) · [公开 `Thread` 类型](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/schema/typescript/v2/Thread.ts#L14-L104)
+
+`thread/read` 的 `status.activeFlags` 可以包含 `waitingOnApproval`，表示线程当前正在等审批。审批策略 `approvalPolicy`、审批方 `approvalsReviewer` 和沙箱配置 `sandbox` 随 `thread/start` 或 `thread/resume` 在响应外层返回。启用实验性协议后，已加载线程还可能返回 `thread.canAcceptDirectInput`，表示能否直接向该线程发起一轮。[状态定义](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L1810-L1831) · [恢复响应](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L464-L496) · [直接输入能力字段](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs#L279-L282)
 
 ## 2. 模型标识的读写和恢复
 
@@ -124,7 +126,7 @@ CREATE TABLE threads (
 | 项目 | 受信任项目的 `.codex/config.toml` 可以设置默认 `model`。 |
 | 用户 | 本机 `$CODEX_HOME/config.toml`（通常是 `~/.codex/config.toml`）可以设置用户默认 `model`，受信任项目的默认值优先。 |
 
-例如，用户默认模型是 `gpt-6.2-sol`，某个项目把默认模型设为 `gpt-6.2-astra`。在该项目新建会话时，如果调用方没有显式选模型，就会用项目默认值。若某条旧会话上次保存的是 `gpt-6.2-sol`，随后从磁盘恢复该会话时，仍可继续用它自己的已保存模型。[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic#configuration-precedence) · [恢复时的模型合并逻辑](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/request_processors/thread_processor.rs#L305-L371)
+例如，用户默认模型是 `gpt-6.2-sol`，某个项目把默认模型设为 `gpt-6.2-astra`。在该项目新建会话时，如果没有更高优先级的模型覆盖，就会用项目默认值。若某条旧会话上次保存的是 `gpt-6.2-sol`，随后从磁盘恢复该会话时，仍可继续用它自己的已保存模型。[配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic#configuration-precedence) · [恢复时的模型合并逻辑](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/app-server/src/request_processors/thread_processor.rs#L305-L371)
 
 ## 3. 切换模型的作用域
 
