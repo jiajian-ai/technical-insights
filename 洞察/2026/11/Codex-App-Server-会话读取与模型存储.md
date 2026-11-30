@@ -91,6 +91,8 @@
 
 新线程可以先在内存中存在，实际持久化时才创建日志。单独调用 `thread/settings/update` 时，设置被接受和日志写入是两个时点。对还没有落盘的线程，这条设置事件本身不会创建日志。[回复和事件的顺序](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/handlers.rs#L836-L871) · [事件写入条件](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/session/mod.rs#L3058-L3070)
 
+![Codex 线程的模型和推理强度切换时序图](assets/codex-thread-settings-sequence.png)
+
 ### SQLite 如何管理线程
 
 状态库通常是 `$CODEX_HOME/state_5.sqlite`，SQLite 目录可单独配置。Codex 打开数据库时执行迁移。最初的 `0001_threads.sql` 建立 `threads` 表，并定义 `id TEXT PRIMARY KEY`、日志路径、provider、工作目录、标题和时间等字段。`0020_threads_model_reasoning_effort.sql` 后续增加可空的 `model` 和 `reasoning_effort`。下面把两次迁移合起来，只列出本节涉及的主要列。[文件名](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/src/sqlite.rs#L50-L55) · [目录配置](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/core/src/config/mod.rs#L4567-L4585) · [初始建表](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0001_threads.sql#L1-L25) · [模型字段迁移](https://github.com/openai/codex/blob/39e7013b3fe7639f6f64e5dd3c0f9ed16729dc4c/codex-rs/state/migrations/0020_threads_model_reasoning_effort.sql#L1-L2)
